@@ -1,0 +1,57 @@
+#!/usr/bin/env bpftrace
+
+BEGIN
+{
+    printf("Tracing rootlessport: parent=%d child=%d java=%d\n", $1, $2, $3);
+}
+
+kprobe:tcp_sendmsg
+/ pid == $3 /
+{
+    printf("%llu JAVA_SEND tid=%d size=%d\n", nsecs, tid, arg2);
+}
+
+tracepoint:syscalls:sys_exit_read
+/ (pid == $1 || pid == $2) && args->ret > 0 /
+{
+    printf("%llu RECV pid=%d tid=%d ret=%d\n", nsecs, pid, tid, args->ret);
+}
+
+tracepoint:syscalls:sys_exit_recvmsg
+/ (pid == $1 || pid == $2) && args->ret > 0 /
+{
+    printf("%llu RECV pid=%d tid=%d ret=%d\n", nsecs, pid, tid, args->ret);
+}
+
+tracepoint:syscalls:sys_exit_splice
+/ (pid == $1 || pid == $2) && args->ret > 0 /
+{
+    printf("%llu SPLICE pid=%d tid=%d ret=%d\n", nsecs, pid, tid, args->ret);
+}
+
+tracepoint:syscalls:sys_exit_epoll_wait
+/ pid == $1 || pid == $2 /
+{
+    printf("%llu EPOLL pid=%d tid=%d events=%d\n", nsecs, pid, tid, args->ret);
+}
+
+tracepoint:sched:sched_wakeup
+{
+    @wake[args->pid] = nsecs;
+}
+
+tracepoint:sched:sched_switch
+{
+    if (@wake[args->next_pid]) {
+        $lat_us = (nsecs - @wake[args->next_pid]) / 1000;
+        if ($lat_us > 1000) {
+            printf("%llu SCHED tid=%d latency_us=%llu\n", nsecs, args->next_pid, $lat_us);
+        }
+        delete(@wake[args->next_pid]);
+    }
+}
+
+END
+{
+    clear(@wake);
+}
